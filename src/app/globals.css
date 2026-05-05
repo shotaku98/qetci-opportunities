@@ -1,0 +1,51 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #0B1024;
+  --bg-elev: #101630;
+  --purple: #1D1055;
+  --blue: #4F75B8;
+  --orange: #D5643C;
+  --green: #82B753;
+  --ink: #F2F4FB;
+  --mute: #9AA3C7;
+  --line: #1F2A52;
+}
+
+html, body {
+  background-color: var(--bg);
+  color: var(--ink);
+  font-family: "Nirmala UI", "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Brand accent strip — the only place pure purple gets prominence */
+.brand-gradient-bar {
+  background: linear-gradient(
+    90deg,
+    var(--blue) 0%,
+    var(--blue) 33.33%,
+    var(--orange) 33.33%,
+    var(--orange) 66.66%,
+    var(--green) 66.66%,
+    var(--green) 100%
+  );
+}
+
+/* Hero ambient glow — soft, multi-hue, no heavy purple wash */
+.hero-ambient {
+  background:
+    radial-gradient(900px 500px at 80% -10%, rgba(79,117,184,0.22), transparent 60%),
+    radial-gradient(700px 400px at 10% 30%, rgba(29,16,85,0.55), transparent 65%),
+    radial-gradient(500px 300px at 60% 110%, rgba(130,183,83,0.10), transparent 60%);
+}
+
+/* Subtle grid behind the canvas — gives "engineered" vibe */
+.tech-grid {
+  background-image:
+    linear-gradient(rgba(79,117,184,0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(79,117,184,0.06) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
