@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef } from "react";
+import type { Map as LeafletMap } from "leaflet";
 import type { Resource } from "@/lib/resources";
 
 const CATEGORY_COLOR: Record<string, string> = {
@@ -17,7 +18,7 @@ function colorFor(cat: string): string {
 
 export function ResourceMap({ resources }: { resources: Resource[] }) {
   const mapEl = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<unknown>(null);
+  const mapRef = useRef<LeafletMap | null>(null);
 
   const geo = useMemo(
     () => resources.filter((r) => r.lat != null && r.lng != null),
@@ -29,8 +30,8 @@ export function ResourceMap({ resources }: { resources: Resource[] }) {
     let cancelled = false;
 
     (async () => {
-      const L = (await import("leaflet")).default ?? (await import("leaflet"));
-      // CSS injected once
+      const L = await import("leaflet");
+
       if (!document.querySelector('link[data-leaflet="1"]')) {
         const link = document.createElement("link");
         link.rel = "stylesheet";
@@ -40,10 +41,8 @@ export function ResourceMap({ resources }: { resources: Resource[] }) {
       }
       if (cancelled || !mapEl.current) return;
 
-      // tear down any prior instance (HMR)
       if (mapRef.current) {
         try {
-          // @ts-expect-error - leaflet runtime type
           mapRef.current.remove();
         } catch {}
       }
@@ -55,7 +54,6 @@ export function ResourceMap({ resources }: { resources: Resource[] }) {
         lngs.reduce((a, b) => a + b, 0) / lngs.length,
       ];
 
-      // @ts-expect-error - leaflet runtime
       const map = L.map(mapEl.current, {
         center,
         zoom: 5,
@@ -64,7 +62,6 @@ export function ResourceMap({ resources }: { resources: Resource[] }) {
       });
       mapRef.current = map;
 
-      // @ts-expect-error - leaflet runtime
       L.tileLayer(
         "https://cartodb-basemaps-{s}.global.ssl.fastly.net/dark_all/{z}/{x}/{y}{r}.png",
         {
@@ -78,8 +75,7 @@ export function ResourceMap({ resources }: { resources: Resource[] }) {
       const bounds: [number, number][] = [];
       for (const r of geo) {
         const color = colorFor(r.category);
-        // @ts-expect-error - leaflet runtime
-        const marker = L.circleMarker([r.lat, r.lng], {
+        const marker = L.circleMarker([r.lat as number, r.lng as number], {
           radius: 8,
           color,
           fillColor: color,
@@ -99,7 +95,6 @@ export function ResourceMap({ resources }: { resources: Resource[] }) {
       }
 
       if (bounds.length > 1) {
-        // @ts-expect-error - leaflet runtime
         map.fitBounds(bounds, { padding: [40, 40], maxZoom: 7 });
       }
     })();
@@ -108,7 +103,6 @@ export function ResourceMap({ resources }: { resources: Resource[] }) {
       cancelled = true;
       if (mapRef.current) {
         try {
-          // @ts-expect-error - leaflet runtime
           mapRef.current.remove();
         } catch {}
         mapRef.current = null;

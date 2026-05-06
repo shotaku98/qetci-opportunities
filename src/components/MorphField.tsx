@@ -9,31 +9,31 @@ const FLAG = ["#FF9933", "#FFFFFF", "#138808"] as const;
 type Layout = "dunes" | "web" | "lattice";
 
 type Particle = {
-  // current position
   x: number;
   y: number;
-  // tween source (where the particle was when the morph started)
   sx: number;
   sy: number;
-  // per-layout target positions
   targets: Record<Layout, { x: number; y: number }>;
   hue: 0 | 1 | 2;
   baseRadius: number;
   phase: number;
   freq: number;
-  // jitter so motion within a layout isn't dead-still
   jitterX: number;
   jitterY: number;
   jitterFreq: number;
 };
 
-const PARTICLE_COUNT = 360;
-const MORPH_DURATION = 1400; // ms to migrate between layouts
-const LINK_DIST = 120;
-const MOUSE_RADIUS = 160;
-const MOUSE_FORCE = 0.18; // subtle
+const MORPH_DURATION = 1400;
+const LINK_DIST = 130;
+const LINK_DIST2 = LINK_DIST * LINK_DIST;
+const MOUSE_RADIUS = 180;
+const MOUSE_FORCE = 0.22;
+const MAX_DPR = 1.5;
+// Density: one particle per N px² of canvas area, then clamped.
+const AREA_PER_PARTICLE = 5500;
+const MIN_PARTICLES = 120;
+const MAX_PARTICLES = 480;
 
-// Cosine ease-in-out for smooth migration
 function easeInOut(t: number): number {
   return 0.5 - 0.5 * Math.cos(Math.min(1, Math.max(0, t)) * Math.PI);
 }
@@ -42,6 +42,11 @@ function variantFor(pathname: string): Layout {
   if (pathname.startsWith("/events")) return "web";
   if (pathname.startsWith("/resources")) return "lattice";
   return "dunes";
+}
+
+function densityFor(w: number, h: number): number {
+  const raw = Math.round((w * h) / AREA_PER_PARTICLE);
+  return Math.max(MIN_PARTICLES, Math.min(MAX_PARTICLES, raw));
 }
 
 export function MorphField() {
@@ -65,7 +70,6 @@ export function MorphField() {
   });
   const particlesRef = useRef<Particle[]>([]);
 
-  // Trigger a morph whenever the route changes
   useEffect(() => {
     const next = variantFor(pathname);
     const s = stateRef.current;
@@ -73,7 +77,6 @@ export function MorphField() {
     s.morphFrom = s.layout;
     s.layout = next;
     s.morphStart = performance.now();
-    // capture current positions as tween source
     for (const p of particlesRef.current) {
       p.sx = p.x;
       p.sy = p.y;
@@ -83,7 +86,7 @@ export function MorphField() {
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d", { alpha: true });
     if (!ctx) return;
 
     const prefersReduced =
@@ -91,54 +94,49 @@ export function MorphField() {
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
     let raf = 0;
-    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
 
     const rand = (a: number, b: number) => a + Math.random() * (b - a);
 
-    function buildTargets(p: Particle, w: number, h: number, idx: number) {
-      // ----- DUNES: row-banded stipple. Each particle has a fixed x and a y
-      // sampled from the dune's surface profile. Three stacked dunes; the
-      // particle's hue determines which dune layer it belongs to (saffron
-      // top, white middle, green bottom — Indian flag).
-      const hueLayer = p.hue; // 0 saffron, 1 white, 2 green
-      const baseY = h * (0.4 + hueLayer * 0.18); // 0.40, 0.58, 0.76
+    function buildTargets(p: Particle, w: number, h: number, idx: number, total: number) {
+      const hueLayer = p.hue;
+      const baseY = h * (0.36 + hueLayer * 0.2);
       const dx = rand(0, w * 1.4) - w * 0.2;
-      // sine surface — peaks pull dots up, troughs let them sit lower
       const surfaceY =
         baseY +
-        Math.sin(dx * 0.0055 + hueLayer * 1.3) * h * 0.08 +
-        Math.sin(dx * 0.013 + hueLayer * 2.1) * h * 0.025;
-      // dots scatter below the surface only — never above (nice horizon line)
-      const depth = Math.pow(Math.random(), 1.4) * h * 0.18;
+        Math.sin(dx * 0.0055 + hueLayer * 1.3) * h * 0.1 +
+        Math.sin(dx * 0.013 + hueLayer * 2.1) * h * 0.035;
+      const depth = Math.pow(Math.random(), 1.25) * h * 0.26;
       p.targets.dunes = { x: dx, y: surfaceY + depth };
 
-      // ----- WEB: free-floating cloud, biased toward upper-mid for hero
-      // visibility. Used for events page (entanglement web).
       p.targets.web = {
         x: rand(0, w),
         y: rand(h * 0.1, h * 0.85),
       };
 
-      // ----- LATTICE: hex-staggered grid. Used for resources page.
-      const cols = 22;
-      const rows = Math.ceil(PARTICLE_COUNT / cols);
-      const col = idx % cols;
-      const row = Math.floor(idx / cols) % rows;
-      const stagger = row % 2 === 0 ? 0 : (w / cols) * 0.5;
-      p.targets.lattice = {
-        x: ((col + 0.5) * w) / cols + stagger * 0.4,
-        y: ((row + 0.5) * h) / (rows + 1) + h * 0.05,
-      };
+      // Sparse lattice — only 40% snap to grid, rest drift ambient
+      if (Math.random() < 0.4) {
+        // grid sized to viewport so cells stay roughly proportional
+        const cols = Math.max(8, Math.round(w / 110));
+        const rows = Math.max(5, Math.round(h / 110));
+        const col = idx % cols;
+        const row = Math.floor(idx / cols) % rows;
+        const stagger = row % 2 === 0 ? 0 : (w / cols) * 0.5;
+        p.targets.lattice = {
+          x: ((col + 0.5) * w) / cols + stagger * 0.4,
+          y: ((row + 0.5) * h) / (rows + 1) + h * 0.05,
+        };
+      } else {
+        p.targets.lattice = { x: rand(0, w), y: rand(0, h) };
+      }
     }
 
     function seed(w: number, h: number) {
+      const total = densityFor(w, h);
       const out: Particle[] = [];
-      for (let i = 0; i < PARTICLE_COUNT; i++) {
-        // Distribute hues so flag bands are even — first third saffron,
-        // second third white, last third green. This drives both color
-        // and dune-layer placement.
+      for (let i = 0; i < total; i++) {
         const hue: 0 | 1 | 2 =
-          i < PARTICLE_COUNT / 3 ? 0 : i < (PARTICLE_COUNT * 2) / 3 ? 1 : 2;
+          i < total / 3 ? 0 : i < (total * 2) / 3 ? 1 : 2;
 
         const p: Particle = {
           x: rand(0, w),
@@ -158,8 +156,7 @@ export function MorphField() {
           jitterY: rand(-1, 1),
           jitterFreq: rand(0.0008, 0.0022),
         };
-        buildTargets(p, w, h, i);
-        // Start positioned at current layout's target so first paint is correct
+        buildTargets(p, w, h, i, total);
         const initial = p.targets[stateRef.current.layout];
         p.x = initial.x;
         p.y = initial.y;
@@ -175,21 +172,22 @@ export function MorphField() {
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
       if (w < 2 || h < 2) return;
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
       canvas.width = Math.floor(w * dpr);
       canvas.height = Math.floor(h * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      if (!stateRef.current.sized) {
-        seed(w, h);
-        stateRef.current.sized = true;
-      } else {
-        // recompute targets for new dimensions; keep particle identity
-        for (let i = 0; i < particlesRef.current.length; i++) {
-          buildTargets(particlesRef.current[i], w, h, i);
-        }
-      }
+      // Always re-seed on resize so density tracks the new viewport.
+      seed(w, h);
+      stateRef.current.sized = true;
     }
+
+    // ---- Spatial hash for link queries ----
+    // Cell size = LINK_DIST so any pair within range lives in the same
+    // cell or one of the 8 neighbors.
+    const cell = LINK_DIST;
+    const grid = new Map<number, Particle[]>();
+    const cellKey = (cx: number, cy: number) => cx * 100000 + cy;
 
     function step(now: number) {
       if (!canvas || !ctx) return;
@@ -207,21 +205,17 @@ export function MorphField() {
       ctx.clearRect(0, 0, w, h);
 
       const s = stateRef.current;
-      const morphT = Math.min(
-        1,
-        (now - s.morphStart) / MORPH_DURATION
-      );
+      const morphT = Math.min(1, (now - s.morphStart) / MORPH_DURATION);
       const eased = Number.isFinite(morphT) ? easeInOut(morphT) : 1;
       const morphing = morphT < 1;
-
       const mouse = mouseRef.current;
       const ps = particlesRef.current;
 
       // ----- update positions -----
-      for (const p of ps) {
+      for (let i = 0; i < ps.length; i++) {
+        const p = ps[i];
         const target = p.targets[s.layout];
 
-        // Tween from sx/sy → target during morph window
         const baseX = morphing
           ? p.sx + (target.x - p.sx) * eased
           : target.x;
@@ -229,23 +223,15 @@ export function MorphField() {
           ? p.sy + (target.y - p.sy) * eased
           : target.y;
 
-        // Idle motion within a layout — gentle sinusoidal jitter, larger on
-        // web/lattice, very small on dunes (they should look settled).
         const idleScale =
           s.layout === "dunes" ? 1.4 : s.layout === "web" ? 6 : 4;
-        if (!prefersReduced) {
-          p.phase += p.freq;
-        }
-        const jx =
-          Math.sin(now * p.jitterFreq + p.phase) * p.jitterX * idleScale;
-        const jy =
-          Math.cos(now * p.jitterFreq * 1.1 + p.phase) * p.jitterY * idleScale;
+        if (!prefersReduced) p.phase += p.freq;
+        const jx = Math.sin(now * p.jitterFreq + p.phase) * p.jitterX * idleScale;
+        const jy = Math.cos(now * p.jitterFreq * 1.1 + p.phase) * p.jitterY * idleScale;
 
         let nx = baseX + jx;
         let ny = baseY + jy;
 
-        // Mild mouse repulsion (only outside the morph window — during
-        // morph we want the trajectory to stay clean)
         if (!morphing && mouse.active) {
           const dx = nx - mouse.x;
           const dy = ny - mouse.y;
@@ -262,56 +248,98 @@ export function MorphField() {
         p.y = ny;
       }
 
-      // ----- entanglement links — only on web/lattice and only when most
-      // of the morph is done (so dunes don't get ghost-lines mid-transition)
+      // ----- entanglement links via spatial hash, only when settled -----
       const linkOpacity =
-        s.layout === "web" ? 1 : s.layout === "lattice" ? 0.55 : 0;
-      const linkBlend = linkOpacity * eased;
-      if (linkBlend > 0.05) {
+        s.layout === "web" ? 0.85 : s.layout === "lattice" ? 0.32 : 0;
+      const drawLinks = !morphing && linkOpacity > 0.05;
+      if (drawLinks) {
+        // bucket
+        grid.clear();
+        for (let i = 0; i < ps.length; i++) {
+          const p = ps[i];
+          const cx = Math.floor(p.x / cell);
+          const cy = Math.floor(p.y / cell);
+          const k = cellKey(cx, cy);
+          const bucket = grid.get(k);
+          if (bucket) bucket.push(p);
+          else grid.set(k, [p]);
+        }
+
+        ctx.lineWidth = 0.5;
+        // for each particle, only check the 9 cells (self + 8 neighbors)
         for (let i = 0; i < ps.length; i++) {
           const a = ps[i];
-          for (let j = i + 1; j < ps.length; j++) {
-            const b = ps[j];
-            const dx = a.x - b.x;
-            const dy = a.y - b.y;
-            const d2 = dx * dx + dy * dy;
-            if (d2 < LINK_DIST * LINK_DIST) {
-              const dist = Math.sqrt(d2);
-              const t01 = 1 - dist / LINK_DIST;
-              const alpha = t01 * 0.16 * linkBlend;
-              ctx.strokeStyle = `rgba(220,220,235,${alpha.toFixed(3)})`;
-              ctx.lineWidth = 0.6;
-              ctx.beginPath();
-              ctx.moveTo(a.x, a.y);
-              ctx.lineTo(b.x, b.y);
-              ctx.stroke();
+          const cx = Math.floor(a.x / cell);
+          const cy = Math.floor(a.y / cell);
+          for (let dx = -1; dx <= 1; dx++) {
+            for (let dy = -1; dy <= 1; dy++) {
+              const bucket = grid.get(cellKey(cx + dx, cy + dy));
+              if (!bucket) continue;
+              for (let j = 0; j < bucket.length; j++) {
+                const b = bucket[j];
+                // avoid double-counting: only link to particles after this one
+                // (we can't compare indexes since bucket is a different order;
+                // use object identity ordering via x/y as a tiebreaker)
+                if (b === a) continue;
+                if (b.x < a.x || (b.x === a.x && b.y < a.y)) continue;
+                const ddx = a.x - b.x;
+                const ddy = a.y - b.y;
+                const d2 = ddx * ddx + ddy * ddy;
+                if (d2 < LINK_DIST2) {
+                  const dist = Math.sqrt(d2);
+                  const t01 = 1 - dist / LINK_DIST;
+                  const alpha = t01 * 0.12 * linkOpacity * eased;
+                  ctx.strokeStyle = `rgba(200,205,225,${alpha.toFixed(3)})`;
+                  ctx.beginPath();
+                  ctx.moveTo(a.x, a.y);
+                  ctx.lineTo(b.x, b.y);
+                  ctx.stroke();
+                }
+              }
             }
           }
         }
       }
 
-      // ----- draw particles — larger dots than before -----
-      for (const p of ps) {
+      // ----- draw particles -----
+      // During morph, skip the radial-gradient halo (expensive) and use a
+      // flat-fill outer ring instead. Once settled we get the full halo.
+      const fullHalo = !morphing;
+
+      for (let i = 0; i < ps.length; i++) {
+        const p = ps[i];
         if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
         const color = FLAG[p.hue];
         const breathe = 0.75 + 0.25 * Math.sin(p.phase);
 
-        // halo
-        const haloR = p.baseRadius * 6;
-        const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, haloR);
-        // saffron + green get full halo; white gets a softer halo so it
-        // doesn't blow out the canvas
-        const haloAlpha = p.hue === 1 ? "33" : "55";
-        grad.addColorStop(0, `${color}${haloAlpha}`);
-        grad.addColorStop(1, `${color}00`);
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, haloR, 0, Math.PI * 2);
-        ctx.fill();
+        if (fullHalo) {
+          const haloR = p.baseRadius * 5;
+          const grad = ctx.createRadialGradient(
+            p.x,
+            p.y,
+            0,
+            p.x,
+            p.y,
+            haloR
+          );
+          const haloAlpha = p.hue === 1 ? "1A" : "33";
+          grad.addColorStop(0, `${color}${haloAlpha}`);
+          grad.addColorStop(1, `${color}00`);
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, haloR, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          // cheap flat halo during morph
+          ctx.fillStyle = color;
+          ctx.globalAlpha = p.hue === 1 ? 0.06 : 0.12;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.baseRadius * 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
 
-        // core dot
         ctx.fillStyle = color;
-        ctx.globalAlpha = (p.hue === 1 ? 0.7 : 0.85) * breathe;
+        ctx.globalAlpha = (p.hue === 1 ? 0.4 : 0.55) * breathe;
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.baseRadius, 0, Math.PI * 2);
         ctx.fill();
